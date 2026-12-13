@@ -145,8 +145,8 @@ export type ControlDotId = (typeof CONTROL_DOT_IDS)[number];
 export const TOOLBAR_BUTTON_IDS = ["back", "search", "settings", "info"] as const;
 export type ToolbarButtonId = (typeof TOOLBAR_BUTTON_IDS)[number];
 
-const MIN_WINDOW_WIDTH = 240;
-const MIN_WINDOW_HEIGHT = 180;
+export const MIN_WINDOW_WIDTH = 240;
+export const MIN_WINDOW_HEIGHT = 180;
 
 export interface DesktopWindowLayout {
   readonly window: Rect;
@@ -159,23 +159,30 @@ export interface DesktopWindowLayout {
 }
 
 /** The window's own top-left corner in desktop (canvas) pixel space --
- * the one real degree of freedom `desktop_window_scene.ts`'s own drag
- * interaction ever changes. A plain `[x, y]` tuple, the same house
- * style `rectCenter()`/`IconVec2` already use, not a `Rect` (which also
- * carries a size this type is never meant to): the window is
- * positionable, not resizable, by this feature's own design -- dragging
- * its own title bar moves it, nothing drags an edge to resize it. */
+ * what dragging its title bar changes. A plain `[x, y]` tuple, the same
+ * house style `rectCenter()`/`IconVec2` already use. */
 export type WindowPosition = readonly [number, number];
+
+/** The window's own size in desktop (canvas) pixels, once it has one of
+ * its own -- what dragging an edge or corner changes
+ * (`resizeWindowRect()` below). A window without one is sized from the
+ * canvas instead (`computeDesktopWindowLayout()`'s own docstring). */
+export interface WindowSize {
+  readonly width: number;
+  readonly height: number;
+}
 
 /** The whole window frame's own rects, derived fresh from the real,
  * current canvas size every call -- the same "never cache a layout
  * against a size that can change under you" discipline
  * `scene_renderer.ts`'s own `computeBounds()` already established for
  * the cube/sphere scene's bounds, here applied to a 2D window frame
- * instead of a 3D camera frustum. `window`'s own *size* is always
- * derived from the canvas (inset by `config.margin` on every side,
- * clamped to a sane minimum on a tiny canvas rather than collapsing to
- * zero or going negative); its *position* is `position` when the
+ * instead of a 3D camera frustum. `window`'s own *size* is `size` when
+ * the caller supplies one (a window that has been resized, or was given
+ * an initial size), and otherwise derived from the canvas (inset by
+ * `config.margin` on every side); either way it's clamped to a sane
+ * minimum rather than collapsing to zero or going negative. Its
+ * *position* is `position` when the
  * caller supplies one (`desktop_window_scene.ts`'s own current,
  * possibly dragged-and-clamped `WindowPosition`), or centred in the
  * canvas when it doesn't -- a window is never positioned anywhere
@@ -185,9 +192,15 @@ export type WindowPosition = readonly [number, number];
  * `content`'s own height is clamped at zero the same way `width`/
  * `height` are, for the same reason (a canvas short enough that the
  * toolbar and status bar would otherwise overlap). */
-export function computeDesktopWindowLayout(canvasWidth: number, canvasHeight: number, config: DesktopWindowLayoutConfig = DEFAULT_DESKTOP_WINDOW_LAYOUT_CONFIG, position?: WindowPosition): DesktopWindowLayout {
-  const width = Math.max(MIN_WINDOW_WIDTH, canvasWidth - config.margin * 2);
-  const height = Math.max(MIN_WINDOW_HEIGHT, canvasHeight - config.margin * 2);
+export function computeDesktopWindowLayout(
+  canvasWidth: number,
+  canvasHeight: number,
+  config: DesktopWindowLayoutConfig = DEFAULT_DESKTOP_WINDOW_LAYOUT_CONFIG,
+  position?: WindowPosition,
+  size?: WindowSize,
+): DesktopWindowLayout {
+  const width = Math.max(MIN_WINDOW_WIDTH, size ? size.width : canvasWidth - config.margin * 2);
+  const height = Math.max(MIN_WINDOW_HEIGHT, size ? size.height : canvasHeight - config.margin * 2);
   const x = position ? position[0] : (canvasWidth - width) / 2;
   const y = position ? position[1] : (canvasHeight - height) / 2;
   const windowRect: Rect = { x, y, width, height };
@@ -249,4 +262,73 @@ export function clampWindowPosition(position: WindowPosition, windowWidth: numbe
   const minY = 0;
   const maxY = Math.max(minY, canvasHeight - MIN_DRAGGABLE_EDGE_PX);
   return [Math.min(Math.max(position[0], minX), maxX), Math.min(Math.max(position[1], minY), maxY)];
+}
+
+/** Keeps a window's own size within the real, current desktop: never
+ * larger than the canvas (a window bigger than the whole desktop could
+ * never have both its own left and right edges grabbed again), never
+ * smaller than `MIN_WINDOW_WIDTH`/`MIN_WINDOW_HEIGHT` -- the minimum
+ * wins on a canvas smaller than it, the same precedence
+ * `computeDesktopWindowLayout()` gives it. */
+export function clampWindowSize(size: WindowSize, canvasWidth: number, canvasHeight: number): WindowSize {
+  return {
+    width: Math.max(MIN_WINDOW_WIDTH, Math.min(size.width, canvasWidth)),
+    height: Math.max(MIN_WINDOW_HEIGHT, Math.min(size.height, canvasHeight)),
+  };
+}
+
+/** One of a window's four edges or four corners, by compass direction --
+ * what a press there resizes. */
+export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+/** How far either side of a window's own frame still grabs that edge for
+ * resizing -- wider than the drawn hairline border, so an edge is easy
+ * to catch with a mouse and still possible with a finger. */
+export const RESIZE_GRAB_PX = 8;
+
+/** The CSS cursor that shows what dragging each edge or corner does. */
+export const RESIZE_CURSORS: Readonly<Record<ResizeEdge, string>> = {
+  n: "ns-resize",
+  s: "ns-resize",
+  e: "ew-resize",
+  w: "ew-resize",
+  ne: "nesw-resize",
+  sw: "nesw-resize",
+  nw: "nwse-resize",
+  se: "nwse-resize",
+};
+
+/** Which edge or corner of `rect` the point is within `grab` pixels of
+ * (inside or just outside the frame), or undefined -- corners win where
+ * two edges meet. */
+export function resizeEdgeAt(rect: Rect, px: number, py: number, grab: number = RESIZE_GRAB_PX): ResizeEdge | undefined {
+  const left = rect.x;
+  const top = rect.y;
+  const right = rect.x + rect.width;
+  const bottom = rect.y + rect.height;
+  if (px < left - grab || px > right + grab || py < top - grab || py > bottom + grab) return undefined;
+  const vertical = Math.abs(py - top) <= grab ? "n" : Math.abs(py - bottom) <= grab ? "s" : "";
+  const horizontal = Math.abs(px - left) <= grab ? "w" : Math.abs(px - right) <= grab ? "e" : "";
+  const edge = `${vertical}${horizontal}`;
+  return edge === "" ? undefined : (edge as ResizeEdge);
+}
+
+/** `start` resized by dragging `edge` by `(dx, dy)`: the dragged edges
+ * follow the pointer and the opposite edges stay exactly where they
+ * were, never shrinking below `MIN_WINDOW_WIDTH`/`MIN_WINDOW_HEIGHT` --
+ * dragging a left edge past that minimum stops the window there rather
+ * than flipping it or pushing its right edge along. */
+export function resizeWindowRect(start: Rect, edge: ResizeEdge, dx: number, dy: number): Rect {
+  let { x, y, width, height } = start;
+  if (edge.includes("e")) width = Math.max(MIN_WINDOW_WIDTH, start.width + dx);
+  if (edge.includes("s")) height = Math.max(MIN_WINDOW_HEIGHT, start.height + dy);
+  if (edge.includes("w")) {
+    width = Math.max(MIN_WINDOW_WIDTH, start.width - dx);
+    x = start.x + start.width - width;
+  }
+  if (edge.includes("n")) {
+    height = Math.max(MIN_WINDOW_HEIGHT, start.height - dy);
+    y = start.y + start.height - height;
+  }
+  return { x, y, width, height };
 }

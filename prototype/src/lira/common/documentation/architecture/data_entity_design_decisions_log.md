@@ -1695,3 +1695,55 @@ verification reconfirmed the honest "no GPU adapter" fallback still
 renders with no regressions and no page errors -- the drag gesture's
 own real, on-screen feel is, once again, for a real browser with a
 real pointer and a real adapter to confirm.
+
+## Canvas: two windows, each resizable from any edge or corner
+
+The desktop showed one window, movable by its title bar but sized only
+by the canvas. It now shows two overlapping windows (`DEFAULT_DESKTOP_WINDOWS`
+in `desktop_window_scene.ts`), and each can be resized by dragging any of
+its four edges or four corners.
+
+**Window state is per window, and the windows are a stack.** Everything
+`SceneState` held for the one window -- closed, minimized, maximized,
+position -- now lives on each `WindowState`, along with a new `size` and
+that window's own text resources. The scene keeps the windows back to
+front: the last is drawn on top, hit-tested first and focused. Pressing a
+window raises and focuses it; pressing the empty desktop unfocuses every
+window, the same rule the single window already followed. Hit targets are
+keyed `${windowId}:${control}`, built front to back, and each window ends
+its group with a `frame` target covering its whole rect -- so a press
+anywhere on a front window can never reach a control of the window behind
+it. A closed window leaves a "Reopen <title>" pill in one row across the
+middle of the desktop, drawn above every window.
+
+**Each window is drawn as one group, back to front.** The single-window
+scene drew every panel, then every line, then every text run. With two
+overlapping windows that order would let the back window's text show
+through the front window's frosted glass, so each window's panels, lines
+and text are now drawn together before the next window's.
+
+**Resizing lives in `layout.ts`, as pure functions.** `resizeEdgeAt()`
+finds the edge or corner within `RESIZE_GRAB_PX` (8px) of a frame, inside
+or just outside it, corners winning where two edges meet;
+`resizeWindowRect()` applies a drag to the frame it started from, moving
+only the dragged edges and stopping at `MIN_WINDOW_WIDTH`/`MIN_WINDOW_HEIGHT`
+without pushing the opposite edge along; `clampWindowSize()` keeps a size
+no larger than the canvas. `computeDesktopWindowLayout()` takes an
+optional explicit size, so a window that has none still follows the canvas
+exactly as before. Resizing is disabled while a window is minimized (only
+its title bar shows) or maximized (it already fills the desktop), and an
+edge of a window behind never pokes through a window in front.
+
+**The cursor is the one DOM effect.** The scene exposes `cursor` (a resize
+arrow over an edge or corner, `default` elsewhere) and `gpu_canvas_view.ts`
+applies it to the canvas after every pointer event -- a cursor can't be
+drawn by the GPU. The view also captures the pointer on press, so a fast
+drag that leaves the canvas keeps moving or resizing, and sets
+`touch-action: none` so a finger drags a window instead of scrolling.
+
+**Each window can start with its own frame.** `DesktopWindowSpec.initial`
+gives a window's starting position and size as fractions of the canvas,
+resolved once on the first frame and then kept in pixels. A spec without
+one behaves exactly like the original window, which is how the existing
+single-window tests still run unchanged against a one-window scene.
+

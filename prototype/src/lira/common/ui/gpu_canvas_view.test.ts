@@ -91,7 +91,7 @@ function fakeLogger() {
  * `GpuCanvasView` hands the scene factory the real, already-configured
  * device/context/canvas, not placeholders. */
 function fakeScene() {
-  return { renderFrame: vi.fn(), handlePointerMove: vi.fn(), handlePointerDown: vi.fn(), handlePointerUp: vi.fn(), handlePointerLeave: vi.fn(), destroy: vi.fn() };
+  return { renderFrame: vi.fn(), handlePointerMove: vi.fn(), handlePointerDown: vi.fn(), handlePointerUp: vi.fn(), handlePointerLeave: vi.fn(), cursor: "nwse-resize", destroy: vi.fn() };
 }
 
 function fakeContext() {
@@ -270,6 +270,14 @@ describe("GpuCanvasView", () => {
       expect(scene.handlePointerDown).toHaveBeenCalledWith(0, 0);
       canvas.dispatchEvent(new MouseEvent("pointerup", { clientX: 210, clientY: 120 })); // 200,100 CSS-local -> 400,200
       expect(scene.handlePointerUp).toHaveBeenCalledWith(400, 200);
+    });
+
+    it("shows the scene's own cursor on the canvas after each pointer event, and lets touch drag windows", async () => {
+      const { canvas } = await mountWithFakeScene();
+      // Checked first: jsdom has no touch-action property, so it drops it from the style attribute once anything else is set; a real browser keeps both.
+      expect(canvas.getAttribute("style")).toContain("touch-action: none");
+      canvas.dispatchEvent(new MouseEvent("pointermove", { clientX: 10, clientY: 20 }));
+      expect(canvas.style.cursor).toBe("nwse-resize"); // fakeScene()'s own cursor
     });
 
     it("forwards pointerleave with no coordinates at all", async () => {

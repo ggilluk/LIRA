@@ -174,7 +174,9 @@ export class GpuCanvasView {
     this.destroy();
     this.container = container;
     const token = ++this.sessionToken;
-    container.innerHTML = `<canvas class="gpu-canvas-surface"></canvas>`;
+    // touch-action: none, so a finger dragging a window's title bar or
+    // edge moves/resizes it instead of scrolling the page.
+    container.innerHTML = `<canvas class="gpu-canvas-surface" style="touch-action: none"></canvas>`;
     void this.start(token);
   }
 
@@ -277,20 +279,29 @@ export class GpuCanvasView {
         const scaleY = canvas.height / Math.max(1, rect.height);
         return [(event.clientX - rect.left) * scaleX, (event.clientY - rect.top) * scaleY];
       };
+      // The scene's own `cursor` (a resize arrow over a window's edge or
+      // corner) is the one DOM effect pointer input has -- a cursor can't
+      // be drawn by the GPU. A press captures the pointer, so a fast drag
+      // that leaves the canvas still moves or resizes the window.
       canvas.addEventListener("pointermove", (event) => {
         if (token !== this.sessionToken) return;
         const [x, y] = toCanvasPixels(event);
         scene.handlePointerMove(x, y);
+        canvas.style.cursor = scene.cursor;
       });
       canvas.addEventListener("pointerdown", (event) => {
         if (token !== this.sessionToken) return;
         const [x, y] = toCanvasPixels(event);
+        canvas.setPointerCapture?.(event.pointerId);
         scene.handlePointerDown(x, y);
+        canvas.style.cursor = scene.cursor;
       });
       canvas.addEventListener("pointerup", (event) => {
         if (token !== this.sessionToken) return;
         const [x, y] = toCanvasPixels(event);
+        if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
         scene.handlePointerUp(x, y);
+        canvas.style.cursor = scene.cursor;
       });
       canvas.addEventListener("pointerleave", () => {
         if (token !== this.sessionToken) return;

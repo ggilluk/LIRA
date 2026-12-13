@@ -33,7 +33,7 @@
  * @license MIT
  */
 import { describe, expect, it } from "vitest";
-import { clampWindowPosition, computeDesktopWindowLayout, hitTestRects, rectCenter, rectContainsPoint, rectHalfExtent, roundedRectSdf, type Rect } from "./layout";
+import { clampWindowPosition, clampWindowSize, computeDesktopWindowLayout, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resizeEdgeAt, resizeWindowRect, hitTestRects, rectCenter, rectContainsPoint, rectHalfExtent, roundedRectSdf, type Rect } from "./layout";
 
 describe("roundedRectSdf", () => {
   it("is exactly -halfWidth at the centre of a square, radius 0", () => {
@@ -200,3 +200,58 @@ describe("clampWindowPosition", () => {
     expect(y).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe("computeDesktopWindowLayout with an explicit size", () => {
+  it("uses the given size instead of the canvas-derived one, never below the minimum", () => {
+    expect(computeDesktopWindowLayout(1000, 700, undefined, [10, 20], { width: 400, height: 300 }).window).toEqual({ x: 10, y: 20, width: 400, height: 300 });
+    expect(computeDesktopWindowLayout(1000, 700, undefined, [0, 0], { width: 10, height: 10 }).window).toMatchObject({ width: MIN_WINDOW_WIDTH, height: MIN_WINDOW_HEIGHT });
+  });
+});
+
+describe("clampWindowSize", () => {
+  it("keeps a window no larger than the canvas and no smaller than the minimum", () => {
+    expect(clampWindowSize({ width: 5000, height: 5000 }, 800, 600)).toEqual({ width: 800, height: 600 });
+    expect(clampWindowSize({ width: 1, height: 1 }, 800, 600)).toEqual({ width: MIN_WINDOW_WIDTH, height: MIN_WINDOW_HEIGHT });
+    expect(clampWindowSize({ width: 500, height: 400 }, 100, 100)).toEqual({ width: MIN_WINDOW_WIDTH, height: MIN_WINDOW_HEIGHT });
+  });
+});
+
+describe("resizeEdgeAt", () => {
+  const rect = { x: 100, y: 100, width: 400, height: 300 };
+
+  it("finds every edge and corner, inside or just outside the frame", () => {
+    expect(resizeEdgeAt(rect, 300, 100)).toBe("n");
+    expect(resizeEdgeAt(rect, 300, 405)).toBe("s");
+    expect(resizeEdgeAt(rect, 95, 250)).toBe("w");
+    expect(resizeEdgeAt(rect, 500, 250)).toBe("e");
+    expect(resizeEdgeAt(rect, 100, 100)).toBe("nw");
+    expect(resizeEdgeAt(rect, 500, 100)).toBe("ne");
+    expect(resizeEdgeAt(rect, 100, 400)).toBe("sw");
+    expect(resizeEdgeAt(rect, 500, 400)).toBe("se");
+  });
+
+  it("finds nothing in the interior or beyond the grab distance", () => {
+    expect(resizeEdgeAt(rect, 300, 250)).toBeUndefined();
+    expect(resizeEdgeAt(rect, 509, 250)).toBeUndefined();
+  });
+});
+
+describe("resizeWindowRect", () => {
+  const start = { x: 100, y: 100, width: 400, height: 300 };
+
+  it("moves the dragged edges and keeps the opposite ones fixed", () => {
+    expect(resizeWindowRect(start, "se", 50, 20)).toEqual({ x: 100, y: 100, width: 450, height: 320 });
+    expect(resizeWindowRect(start, "nw", -50, -20)).toEqual({ x: 50, y: 80, width: 450, height: 320 });
+    expect(resizeWindowRect(start, "e", 10, 999)).toEqual({ x: 100, y: 100, width: 410, height: 300 });
+  });
+
+  it("stops at the minimum size without moving the opposite edge", () => {
+    const narrowed = resizeWindowRect(start, "w", 1000, 0);
+    expect(narrowed.width).toBe(MIN_WINDOW_WIDTH);
+    expect(narrowed.x + narrowed.width).toBe(500);
+    const shortened = resizeWindowRect(start, "n", 0, 1000);
+    expect(shortened.height).toBe(MIN_WINDOW_HEIGHT);
+    expect(shortened.y + shortened.height).toBe(400);
+  });
+});
+

@@ -33,7 +33,7 @@
  * @license MIT
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDesktopWindowScene } from "./desktop_window_scene";
+import { createDesktopWindowScene, type DesktopWindowSpec } from "./desktop_window_scene";
 import { ATLAS_CHARACTERS, bakeFontAtlas, type Canvas2DContextLike, type CanvasLike, type FontAtlas } from "./font_atlas";
 import { fakeCanvas, fakeContext, fakeDevice, stubWebGpuGlobals } from "./gpu_test_support";
 
@@ -105,6 +105,12 @@ function titleBarDragPoint(canvasWidth: number, canvasHeight: number, margin = 4
   return [windowX + 300, windowY + 22];
 }
 
+/** One window with no `initial` frame -- centred and sized from the
+ * canvas with `layout.ts`'s own 48px margin, the layout every helper
+ * above re-derives. The scene's own default (`DEFAULT_DESKTOP_WINDOWS`)
+ * is two windows; the multi-window suite below covers that. */
+const ONE_WINDOW: readonly DesktopWindowSpec[] = [{ title: "LIRA Desktop", message: "Content" }];
+
 describe("createDesktopWindowScene", () => {
   beforeEach(() => stubWebGpuGlobals());
   afterEach(() => vi.unstubAllGlobals());
@@ -121,7 +127,7 @@ describe("createDesktopWindowScene", () => {
   it("renders many consecutive frames, across a resize, without throwing", () => {
     const { device } = fakeDevice();
     const canvas = fakeCanvas(1000, 700);
-    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
     for (let frame = 0; frame < 5; frame++) scene.renderFrame(frame * 16);
     canvas.width = 500;
     canvas.height = 1200;
@@ -132,7 +138,7 @@ describe("createDesktopWindowScene", () => {
   it("recreates the backdrop textures (and rebinds every pooled panel against the new one) exactly once per distinct canvas size", () => {
     const { device, createdTextures } = fakeDevice();
     const canvas = fakeCanvas(1000, 700);
-    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
     const textureCountAfterSetup = createdTextures.length; // 3 backdrop textures + 1 font atlas texture, at setup
     scene.renderFrame(0);
     scene.renderFrame(16); // same size -- no new textures
@@ -147,7 +153,7 @@ describe("createDesktopWindowScene", () => {
   it("clicking the real close control collapses the frame to just the reopen pill on the next frame, then reopen brings the full frame back", () => {
     const { device, passes } = fakeDevice();
     const canvas = fakeCanvas(1000, 700);
-    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
 
     scene.renderFrame(0); // establishes this frame's own real hit targets
     const openPassCount = passes.length;
@@ -161,9 +167,9 @@ describe("createDesktopWindowScene", () => {
 
     scene.renderFrame(16);
     const closedMainPass = passes.at(-1)!;
-    // Only the (invisible-alpha) shadow instance and the reopen pill --
-    // every control dot, toolbar button, and icon line is gone.
-    expect(closedMainPass.drawIndexed.mock.calls.length).toBe(2);
+    // Only the reopen pill -- the frame, its shadow, every control dot,
+    // toolbar button, and icon line is gone.
+    expect(closedMainPass.drawIndexed.mock.calls.length).toBe(1);
 
     // Clicking the reopen pill (centred on the canvas, this suite's own documented rect) brings it all back.
     const reopenCenter: [number, number] = [1000 / 2, 700 / 2];
@@ -177,7 +183,7 @@ describe("createDesktopWindowScene", () => {
   it("hovering the close dot draws its own glyph (one extra line draw) that a plain, unhovered frame does not", () => {
     const { passes, device } = fakeDevice();
     const canvas = fakeCanvas(1000, 700);
-    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
     scene.renderFrame(0);
     const idleDraws = passes.at(-1)!.drawIndexed.mock.calls.length;
 
@@ -195,7 +201,7 @@ describe("createDesktopWindowScene", () => {
   it("destroy() tears down every buffer and texture this scene created, with none left undestroyed", () => {
     const { device, createdBuffers, createdTextures } = fakeDevice();
     const canvas = fakeCanvas(1000, 700);
-    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+    const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
     scene.renderFrame(0);
     scene.destroy();
     for (const buffer of createdBuffers) expect(buffer.destroy).toHaveBeenCalledTimes(1);
@@ -206,7 +212,7 @@ describe("createDesktopWindowScene", () => {
     it("moves the whole window by exactly the drag delta -- the close dot is only hit-testable at its own new position afterward", () => {
       const { device, passes } = fakeDevice();
       const canvas = fakeCanvas(1000, 700);
-      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
       scene.renderFrame(0);
 
       const [startX, startY] = titleBarDragPoint(1000, 700);
@@ -227,13 +233,13 @@ describe("createDesktopWindowScene", () => {
       scene.handlePointerDown(origCx + dx, origCy + dy);
       scene.handlePointerUp(origCx + dx, origCy + dy);
       scene.renderFrame(48);
-      expect(passes.at(-1)!.drawIndexed.mock.calls.length).toBe(2); // shadow + reopen pill only -- it really did close
+      expect(passes.at(-1)!.drawIndexed.mock.calls.length).toBe(1); // reopen pill only -- it really did close
     });
 
     it("never moves the window when the press lands on a control dot, even if the pointer then moves before release", () => {
       const { device, passes } = fakeDevice();
       const canvas = fakeCanvas(1000, 700);
-      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
       scene.renderFrame(0);
 
       const [cx, cy] = closeDotCenter(1000, 700);
@@ -246,13 +252,13 @@ describe("createDesktopWindowScene", () => {
       scene.handlePointerDown(cx, cy);
       scene.handlePointerUp(cx, cy);
       scene.renderFrame(32);
-      expect(passes.at(-1)!.drawIndexed.mock.calls.length).toBe(2); // shadow + reopen pill only
+      expect(passes.at(-1)!.drawIndexed.mock.calls.length).toBe(1); // reopen pill only
     });
 
     it("has no effect while maximized -- un-maximizing afterward restores exactly the original, undragged position", () => {
       const { device, passes } = fakeDevice();
       const canvas = fakeCanvas(1000, 700);
-      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
       scene.renderFrame(0);
 
       const [maxCx, maxCy] = maximizeDotCenter(1000, 700);
@@ -276,13 +282,13 @@ describe("createDesktopWindowScene", () => {
       scene.handlePointerDown(origCx, origCy);
       scene.handlePointerUp(origCx, origCy);
       scene.renderFrame(64);
-      expect(passes.at(-1)!.drawIndexed.mock.calls.length).toBe(2); // shadow + reopen pill only -- the close dot really was still there
+      expect(passes.at(-1)!.drawIndexed.mock.calls.length).toBe(1); // reopen pill only -- the close dot really was still there
     });
 
     it("pointerleave ends an in-progress drag -- a later pointermove no longer moves the window", () => {
       const { device } = fakeDevice();
       const canvas = fakeCanvas(1000, 700);
-      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas);
+      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", canvas, fakeAtlas, ONE_WINDOW);
       scene.renderFrame(0);
 
       const [startX, startY] = titleBarDragPoint(1000, 700);
@@ -297,6 +303,101 @@ describe("createDesktopWindowScene", () => {
       scene.handlePointerDown(origCx + 50, origCy + 50);
       scene.handlePointerUp(origCx + 50, origCy + 50);
       scene.renderFrame(32);
+    });
+  });
+
+  describe("two windows (the scene's own default) -- stacking, focus and resizing", () => {
+    // DEFAULT_DESKTOP_WINDOWS on a 1000x700 canvas: Window 1 spans
+    // (50,42)-(610,462), Window 2 (380,224)-(940,644) and starts in front.
+    function twoWindowScene() {
+      const { device, passes } = fakeDevice();
+      const scene = createDesktopWindowScene(device as never, fakeContext() as never, "bgra8unorm", fakeCanvas(1000, 700), fakeAtlas);
+      scene.renderFrame(0);
+      const draws = () => passes.at(-1)!.drawIndexed.mock.calls.length;
+      const click = (x: number, y: number) => {
+        scene.handlePointerDown(x, y);
+        scene.handlePointerUp(x, y);
+        scene.renderFrame(16);
+      };
+      const drag = (fromX: number, fromY: number, toX: number, toY: number) => {
+        scene.handlePointerDown(fromX, fromY);
+        scene.handlePointerMove(toX, toY);
+        scene.handlePointerUp(toX, toY);
+        scene.renderFrame(16);
+      };
+      const cursorAt = (x: number, y: number) => {
+        scene.handlePointerMove(x, y);
+        return scene.cursor;
+      };
+      return { scene, draws, click, drag, cursorAt };
+    }
+
+    it("draws both windows, each closable on its own -- one reopen pill per closed window", () => {
+      const { draws, click } = twoWindowScene();
+      const bothOpen = draws();
+      click(380 + 18 + 6.5, 224 + 22); // Window 2's close dot
+      const oneOpen = draws();
+      expect(oneOpen).toBeLessThan(bothOpen);
+      click(50 + 18 + 6.5, 42 + 22); // Window 1's close dot
+      expect(draws()).toBe(2); // both closed: one reopen pill each
+    });
+
+    it("shows a resize cursor over a window's own edges and corners, and the default cursor elsewhere", () => {
+      const { cursorAt } = twoWindowScene();
+      expect(cursorAt(940, 644)).toBe("nwse-resize");
+      expect(cursorAt(380, 224)).toBe("nwse-resize");
+      expect(cursorAt(940, 224)).toBe("nesw-resize");
+      expect(cursorAt(940, 400)).toBe("ew-resize");
+      expect(cursorAt(600, 644)).toBe("ns-resize");
+      expect(cursorAt(600, 400)).toBe("default"); // Window 2's interior
+      expect(cursorAt(980, 680)).toBe("default"); // the empty desktop
+    });
+
+    it("a window behind never exposes its edges through the window in front", () => {
+      const { cursorAt } = twoWindowScene();
+      expect(cursorAt(610, 300)).toBe("default"); // Window 1's east edge, under Window 2
+      expect(cursorAt(610, 100)).toBe("ew-resize"); // the same edge, clear of Window 2
+    });
+
+    it("dragging a corner resizes the window, with the opposite corner staying put", () => {
+      const { cursorAt, drag } = twoWindowScene();
+      drag(940, 644, 840, 594); // Window 2's bottom-right corner, 100 left and 50 up
+      expect(cursorAt(840, 594)).toBe("nwse-resize"); // the corner is now here
+      expect(cursorAt(940, 644)).toBe("default"); // and no longer here
+      expect(cursorAt(380, 224)).toBe("nwse-resize"); // the top-left corner never moved
+    });
+
+    it("dragging a west edge past the minimum width stops at the minimum, its east edge staying put", () => {
+      const { cursorAt, drag } = twoWindowScene();
+      drag(380, 400, 900, 400); // Window 2's west edge, far past its own east edge
+      expect(cursorAt(940 - 240, 400)).toBe("ew-resize"); // the west edge stopped at MIN_WINDOW_WIDTH
+      expect(cursorAt(940, 400)).toBe("ew-resize"); // the east edge didn't move
+    });
+
+    it("pressing the window behind raises and focuses it, so it now covers the other window", () => {
+      const { cursorAt, click, draws } = twoWindowScene();
+      click(100, 300); // Window 1's body, clear of Window 2
+      expect(cursorAt(610, 300)).toBe("ew-resize"); // Window 1's east edge is no longer covered
+      const before = draws();
+      click(380 + 18 + 6.5, 224 + 22); // where Window 2's close dot is -- now under Window 1
+      expect(draws()).toBe(before); // Window 2 did not close: Window 1 took the press
+    });
+
+    it("maximized and minimized windows can't be resized", () => {
+      const { cursorAt, click } = twoWindowScene();
+      click(380 + 18 + 2 * 23 + 6.5, 224 + 22); // Window 2's maximize dot -- it now fills the canvas
+      expect(cursorAt(999, 350)).toBe("default");
+      click(18 + 2 * 23 + 6.5, 22); // its maximize dot, now at the canvas corner -- restores it
+      expect(cursorAt(940, 644)).toBe("nwse-resize"); // back to its own resizable frame
+      click(380 + 18 + 23 + 6.5, 224 + 22); // its minimize dot -- just the title bar remains
+      expect(cursorAt(940, 224 + 44)).toBe("default");
+    });
+
+    it("dragging a title bar moves the window without resizing it", () => {
+      const { cursorAt, drag } = twoWindowScene();
+      drag(700, 240, 600, 200); // Window 2's title bar, 100 left and 40 up
+      expect(cursorAt(840, 604)).toBe("nwse-resize"); // its bottom-right corner moved by the same amount
+      expect(cursorAt(280, 184)).toBe("nwse-resize"); // and so did its top-left
     });
   });
 });
